@@ -11,6 +11,7 @@ param(
   [switch]$SkipGitHubVariables
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONIOENCODING = 'utf-8'
 $root = Split-Path $PSScriptRoot -Parent
 $template = Join-Path $PSScriptRoot 'main.bicep'
 
@@ -33,7 +34,7 @@ $acrName = $infra.acrName.value
 $tag = (git -C $root rev-parse --short HEAD 2>$null) ?? 'manual'
 $image = "$($infra.acrLoginServer.value)/supply-shock-sim:$tag"
 Write-Host "==> Building $image in ACR"
-Invoke-Az acr build -r $acrName -t "supply-shock-sim:$tag" --build-arg APP_VERSION=$tag $root -o none
+Invoke-Az acr build -r $acrName -t "supply-shock-sim:$tag" --build-arg APP_VERSION=$tag --no-logs $root -o none
 
 Write-Host '==> Phase 2: container app'
 $out = Invoke-Az deployment group create -g $ResourceGroup -n app --template-file $template `
