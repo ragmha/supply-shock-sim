@@ -1,0 +1,56 @@
+name: build-and-deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Server tests and build
+        working-directory: server
+        run: npm ci && npm test && npm run build
+      - name: Web build
+        working-directory: web
+        run: npm ci && npm run build
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build image in ACR
+        run: |
+          az acr build -r "${{ vars.ACR_NAME }}" -t "supply-shock-sim:${GITHUB_SHA::7}" \
+            --build-arg APP_VERSION="${GITHUB_SHA::7}" --no-logs .
+      - name: Deploy to Container Apps
+        run: |
+          server=$(az acr show -n "${{ vars.ACR_NAME }}" --query loginServer -o tsv)
+          az containerapp update -n "${{ vars.CONTAINER_APP_NAME }}" -g "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --image "$server/supply-shock-sim:${GITHUB_SHA::7}" -o none
+      - name: Smoke test
+        run: |
+          fqdn=$(az containerapp show -n "${{ vars.CONTAINER_APP_NAME }}" -g "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          for i in $(seq 1 20); do
+            if curl -fsS "https://$fqdn/api/health" | grep -q "${GITHUB_SHA::7}"; then echo "Healthy"; exit 0; fi
+            sleep 10
+          done
+          echo "New revision did not become healthy"; exit 1
