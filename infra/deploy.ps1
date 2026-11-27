@@ -26,9 +26,12 @@ if (-not $chaosKey) {
   $chaosKey = if ($LASTEXITCODE -eq 0 -and $existing) { $existing } else { [guid]::NewGuid().ToString('N').Substring(0, 16) }
 }
 
+$repoInfo = gh api "repos/$GitHubRepo" --jq '"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"' 2>$null
+$repoWithIds = if ($LASTEXITCODE -eq 0) { $repoInfo } else { '' }
+
 Write-Host '==> Phase 1: shared infrastructure + SRE Agent'
 $infra = Invoke-Az deployment group create -g $ResourceGroup -n infra --template-file $template `
-  -p githubRepo=$GitHubRepo chaosKey=$chaosKey --query properties.outputs -o json | ConvertFrom-Json
+  -p githubRepo=$GitHubRepo githubRepoWithIds=$repoWithIds chaosKey=$chaosKey --query properties.outputs -o json | ConvertFrom-Json
 $acrName = $infra.acrName.value
 
 $tag = (git -C $root rev-parse --short HEAD 2>$null) ?? 'manual'
@@ -38,7 +41,7 @@ Invoke-Az acr build -r $acrName -t "supply-shock-sim:$tag" --build-arg APP_VERSI
 
 Write-Host '==> Phase 2: container app'
 $out = Invoke-Az deployment group create -g $ResourceGroup -n app --template-file $template `
-  -p githubRepo=$GitHubRepo chaosKey=$chaosKey containerImage=$image --query properties.outputs -o json | ConvertFrom-Json
+  -p githubRepo=$GitHubRepo githubRepoWithIds=$repoWithIds chaosKey=$chaosKey containerImage=$image --query properties.outputs -o json | ConvertFrom-Json
 
 if (-not $SkipGitHubVariables) {
   Write-Host "==> Setting GitHub Actions variables on $GitHubRepo"

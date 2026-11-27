@@ -9,6 +9,9 @@ param appName string = 'supplyshock'
 @description('GitHub repository (owner/name) allowed to deploy via OIDC.')
 param githubRepo string = 'ragmha/supply-shock-sim'
 
+@description('Optional immutable-ID form of the repo used in OIDC subjects (owner@ownerId/name@repoId).')
+param githubRepoWithIds string = ''
+
 @description('Full container image reference. Leave empty to provision shared infrastructure only.')
 param containerImage string = ''
 
@@ -84,6 +87,18 @@ resource githubFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/fede
     subject: 'repo:${githubRepo}:ref:refs/heads/main'
     audiences: ['api://AzureADTokenExchange']
   }
+}
+
+// Federated credentials on one identity must be created sequentially.
+resource githubFederationIds 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = if (!empty(githubRepoWithIds)) {
+  parent: githubIdentity
+  name: 'github-main-ids'
+  properties: {
+    issuer: 'https://token.actions.githubusercontent.com'
+    subject: 'repo:${githubRepoWithIds}:ref:refs/heads/main'
+    audiences: ['api://AzureADTokenExchange']
+  }
+  dependsOn: [githubFederation]
 }
 
 resource githubContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
